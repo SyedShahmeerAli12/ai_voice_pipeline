@@ -1,0 +1,514 @@
+<title>Voice Agent Pipeline</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: signal-flow schematic. One wide diagram is the hero; everything below explains a piece of it. */
+:root {
+  --bg: #f5f7fa;
+  --panel: #ffffff;
+  --fg: #16202c;
+  --muted: #5b6878;
+  --line: #d5dce5;
+  --edge: #8995a5;
+  --audio: #2563c9;
+  --local: #0b8a77;
+  --cloud: #c26a12;
+  --ctrl: #6a4fd6;
+  --alert: #c93a3a;
+  --node: #ffffff;
+  --cloud-zone: #fdf3e6;
+  --display: "Sora", "Segoe UI", system-ui, sans-serif;
+  --body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f141b; --panel: #161d27; --fg: #e6ebf2; --muted: #93a0b2; --line: #2a3442; --edge: #6b7889;
+    --audio: #6ea2ff; --local: #3cc7b0; --cloud: #f0a04b; --ctrl: #a690ff; --alert: #ff7676;
+    --node: #19212c; --cloud-zone: #2a2016; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f141b; --panel: #161d27; --fg: #e6ebf2; --muted: #93a0b2; --line: #2a3442; --edge: #6b7889;
+  --audio: #6ea2ff; --local: #3cc7b0; --cloud: #f0a04b; --ctrl: #a690ff; --alert: #ff7676;
+  --node: #19212c; --cloud-zone: #2a2016; color-scheme: dark;
+}
+
+body { background: var(--bg); color: var(--fg); font-family: var(--body); font-size: 15px; line-height: 1.55; }
+.wrap { max-width: 1180px; margin: 0 auto; padding-block: 28px 64px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 40px; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; margin: 0; letter-spacing: -0.01em; }
+h1 { font-size: clamp(1.7rem, 3.6vw, 2.5rem); font-weight: 700; }
+h2 { font-size: 1.35rem; font-weight: 600; }
+h3 { font-size: 1rem; font-weight: 600; }
+p { margin: 0; max-width: 68ch; }
+code, .mono { font-family: var(--mono); font-size: 0.86em; }
+.eyebrow { font-family: var(--mono); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+section { display: flex; flex-direction: column; gap: 14px; }
+
+header { display: flex; flex-direction: column; gap: 10px; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 0.85rem; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 7px; }
+.sw { width: 12px; height: 12px; border-radius: 3px; border: 2px solid currentColor; display: inline-block; }
+
+/* ---------- diagram ---------- */
+.stage { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 18px; align-items: start; }
+@media (max-width: 980px) { .stage { grid-template-columns: minmax(0, 1fr); } }
+.diagram { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 760px; height: auto; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.controls .label { font-size: 0.8rem; color: var(--muted); margin-right: 4px; }
+button { font: 500 0.85rem var(--body); color: var(--fg); background: var(--bg); border: 1px solid var(--line);
+  border-radius: 7px; padding: 6px 12px; cursor: pointer; }
+button:hover { border-color: var(--edge); }
+button:focus-visible, .node:focus-visible { outline: 2px solid var(--audio); outline-offset: 2px; }
+button[aria-pressed="true"] { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+button:disabled { opacity: 0.4; cursor: default; }
+
+.zone-pc { fill: none; }
+.zone-cloud { fill: var(--cloud-zone); stroke: var(--cloud); stroke-dasharray: 5 4; stroke-width: 1.2; }
+.zone-label { font: 500 11px var(--mono); fill: var(--cloud); letter-spacing: 0.06em; }
+.lane-label { font: 500 11px var(--mono); fill: var(--muted); letter-spacing: 0.08em; }
+
+.node { cursor: pointer; }
+.node rect { fill: var(--node); stroke-width: 1.8; transition: opacity .25s, stroke-width .2s; }
+.node .t { font: 600 13px var(--body); fill: var(--fg); }
+.node .s { font: 400 10.5px var(--mono); fill: var(--muted); }
+.node.audio rect { stroke: var(--audio); }
+.node.local rect { stroke: var(--local); }
+.node.cloud rect { stroke: var(--cloud); }
+.node.ctrl rect { stroke: var(--ctrl); }
+.node.alert rect { stroke: var(--alert); }
+.node:hover rect { stroke-width: 3; }
+.node.sel rect { stroke-width: 3.2; }
+
+.edge { fill: none; stroke: var(--edge); stroke-width: 1.6; transition: opacity .25s; }
+.edge.dash { stroke-dasharray: 4 4; }
+.elabel { font: 400 10px var(--mono); fill: var(--muted); paint-order: stroke; stroke: var(--panel); stroke-width: 4px; stroke-linejoin: round; transition: opacity .25s; }
+#arrow path { fill: var(--edge); }
+#arrowLit path { fill: var(--audio); }
+
+svg.focus .node:not(.lit), svg.focus .edge:not(.lit), svg.focus .elabel:not(.lit) { opacity: 0.18; }
+.edge.lit { stroke: var(--audio); stroke-width: 2.4; stroke-dasharray: 7 6; animation: flow .7s linear infinite; }
+.node.lit rect { stroke-width: 3.2; }
+@keyframes flow { to { stroke-dashoffset: -13; } }
+@media (prefers-reduced-motion: reduce) { .edge.lit { animation: none; } }
+
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.panel .kind { align-self: flex-start; font: 500 11px var(--mono); text-transform: uppercase; letter-spacing: .07em; padding: 3px 8px; border-radius: 99px; border: 1px solid currentColor; }
+.panel dl { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 6px 12px; margin: 0; font-size: 0.85rem; }
+.panel dt { color: var(--muted); }
+.panel dd { margin: 0; font-family: var(--mono); font-size: 0.8rem; overflow-wrap: anywhere; }
+.panel p { font-size: 0.92rem; }
+.stepnav { display: flex; gap: 8px; align-items: center; }
+.stepnav .count { font: 500 0.8rem var(--mono); color: var(--muted); margin-left: auto; }
+
+/* ---------- other sections ---------- */
+.grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.card .who { font: 500 11px var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .07em; }
+.card ul { margin: 0; padding-left: 18px; font-size: 0.9rem; }
+.card.t-main { border-top: 3px solid var(--ctrl); }
+.card.t-stt { border-top: 3px solid var(--local); }
+.card.t-resp { border-top: 3px solid var(--cloud); }
+.card.t-audio { border-top: 3px solid var(--audio); }
+
+.figure { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; overflow-x: auto; }
+.figure svg { display: block; width: 100%; min-width: 640px; height: auto; }
+.figure .axis { font: 400 10.5px var(--mono); fill: var(--muted); }
+.figure .grid-line { stroke: var(--line); stroke-width: 1; }
+.figure .row-label { font: 500 12px var(--body); fill: var(--fg); }
+.figure .seg-label { font: 500 10.5px var(--mono); fill: #fff; }
+.figure .total { font: 600 12px var(--mono); fill: var(--fg); }
+.s-eot { fill: var(--ctrl); } .s-stt { fill: var(--local); } .s-llm { fill: var(--cloud); } .s-tts { fill: var(--audio); } .s-q { fill: var(--edge); }
+
+.sm .st rect { fill: var(--node); stroke: var(--ctrl); stroke-width: 1.8; }
+.sm .st.done rect { stroke: var(--local); }
+.sm .st text { font: 600 12.5px var(--body); fill: var(--fg); }
+.sm .tr { fill: none; stroke: var(--edge); stroke-width: 1.5; }
+.sm .tl { font: 400 10.5px var(--mono); fill: var(--muted); paint-order: stroke; stroke: var(--panel); stroke-width: 4px; }
+
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; }
+.tablewrap { overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+th, td { text-align: left; padding: 9px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font: 500 11px var(--mono); text-transform: uppercase; letter-spacing: .07em; color: var(--muted); }
+tr:last-child td { border-bottom: none; }
+td.num { font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pill { display: inline-block; font: 500 11px var(--mono); padding: 2px 8px; border-radius: 99px; border: 1px solid currentColor; white-space: nowrap; }
+.pill.stop { color: var(--alert); } .pill.keep { color: var(--local); } .pill.resume { color: var(--ctrl); }
+
+details { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 600; }
+details p { margin-top: 8px; font-size: 0.92rem; }
+.note { font-size: 0.85rem; color: var(--muted); }
+</style>
+
+<div class="wrap">
+  <header>
+    <div class="eyebrow">ai voice · from-scratch real-time pipeline</div>
+    <h1>Voice Agent Pipeline</h1>
+    <p>Where your voice goes, which model touches it, which thread runs it, and how long each hop takes. Click any box for details, or step through a full turn or an interruption.</p>
+    <div class="legend">
+      <span style="color:var(--audio)"><i class="sw"></i>audio device</span>
+      <span style="color:var(--local)"><i class="sw"></i>ML model on your PC</span>
+      <span style="color:var(--cloud)"><i class="sw"></i>cloud (only the LLM)</span>
+      <span style="color:var(--ctrl)"><i class="sw"></i>your own control code</span>
+      <span style="color:var(--alert)"><i class="sw"></i>interruption logic</span>
+    </div>
+  </header>
+
+  <section>
+    <div class="stage">
+      <div class="diagram">
+        <div class="controls" role="group" aria-label="Walkthrough">
+          <span class="label">Walk through:</span>
+          <button type="button" id="btn-turn" aria-pressed="false">A normal turn</button>
+          <button type="button" id="btn-int" aria-pressed="false">An interruption</button>
+          <button type="button" id="btn-all" aria-pressed="true">Show everything</button>
+        </div>
+        <svg id="dia" viewBox="0 0 1090 625" role="img" aria-label="Voice agent pipeline diagram">
+          <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"/></marker>
+          </defs>
+          <rect class="zone-cloud" x="882" y="150" width="190" height="108" rx="10"/>
+          <text class="zone-label" x="894" y="170">GROQ CLOUD · internet</text>
+          <text class="lane-label" x="30" y="55">HEAR · your voice comes in</text>
+          <text class="lane-label" x="30" y="318">SPEAK · agent voice goes out</text>
+          <text class="lane-label" x="190" y="458">INTERRUPT · while the agent talks</text>
+          <g id="edges"></g>
+          <g id="nodes"></g>
+        </svg>
+      </div>
+
+      <aside class="panel" id="panel" aria-live="polite">
+        <span class="kind" id="p-kind" style="color:var(--ctrl)">overview</span>
+        <h3 id="p-title">One loop, four threads, six models</h3>
+        <p id="p-text">Every 32 ms the microphone hands one chunk of audio to the main loop. Silero VAD and the backchannel model look at every chunk. When you finish a sentence, Moonshine's transcript goes to Groq, the reply is split into sentences, Kokoro voices each one, and the speaker queue plays them, ready to pause the instant you interrupt.</p>
+        <dl id="p-dl">
+          <dt>Runs locally</dt><dd>VAD, Smart Turn, backchannel, STT, TTS</dd>
+          <dt>Cloud</dt><dd>LLM only (Groq API)</dd>
+          <dt>Best E2E so far</dt><dd>1797 ms (your log, 18:05:34)</dd>
+        </dl>
+        <div class="stepnav" id="stepnav" hidden>
+          <button type="button" id="prev">Back</button>
+          <button type="button" id="next">Next</button>
+          <span class="count" id="count"></span>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <section>
+    <div class="eyebrow">latency · measured on your PC</div>
+    <h2>Where the time goes in one turn</h2>
+    <p>From your log: the best turn, and a slow turn from before the end-of-turn fix. E2E is the time from when you stop talking to when you hear the agent.</p>
+    <div class="figure">
+      <svg viewBox="0 0 1000 200" role="img" aria-label="Latency breakdown bars">
+        <g id="lat"></g>
+      </svg>
+    </div>
+    <p class="note">The slow turn waited 1.6 s because Smart Turn scored "what's your name?" at only 0.17. The fix re-checks at 0.25, 0.5 and 0.8 s of silence and also accepts a transcript ending in . ? or ! The fallback dropped from 1.6 s to 1.2 s.</p>
+  </section>
+
+  <section>
+    <div class="eyebrow">end-of-turn detection · voice_pipeline/agent.py</div>
+    <h2>How the agent decides you finished talking</h2>
+    <div class="figure">
+      <svg class="sm" viewBox="0 0 1000 230" role="img" aria-label="Turn state machine">
+        <defs><marker id="arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--edge)"/></marker></defs>
+        <g class="st"><rect x="20" y="85" width="130" height="50" rx="8"/><text x="85" y="115" text-anchor="middle">Idle</text></g>
+        <g class="st"><rect x="250" y="85" width="150" height="50" rx="8"/><text x="325" y="115" text-anchor="middle">You're speaking</text></g>
+        <g class="st"><rect x="500" y="85" width="150" height="50" rx="8"/><text x="575" y="115" text-anchor="middle">Silence</text></g>
+        <g class="st"><rect x="750" y="20" width="200" height="50" rx="8"/><text x="850" y="50" text-anchor="middle">Ask Smart Turn</text></g>
+        <g class="st done"><rect x="750" y="150" width="200" height="50" rx="8"/><text x="850" y="180" text-anchor="middle">Turn done → reply</text></g>
+        <path class="tr" d="M150,110 H250" marker-end="url(#arr2)"/><text class="tl" x="200" y="100" text-anchor="middle">VAD ≥ 0.5</text><text class="tl" x="200" y="128" text-anchor="middle">for 100 ms</text>
+        <path class="tr" d="M400,103 H500" marker-end="url(#arr2)"/><text class="tl" x="450" y="95" text-anchor="middle">VAD &lt; 0.35</text>
+        <path class="tr" d="M500,120 H400" marker-end="url(#arr2)"/><text class="tl" x="450" y="138" text-anchor="middle">voice again</text>
+        <path class="tr" d="M650,100 C700,60 710,45 750,45" marker-end="url(#arr2)"/><text class="tl" x="672" y="52">at 0.25 / 0.5 / 0.8 s</text>
+        <path class="tr" d="M850,70 V150" marker-end="url(#arr2)"/><text class="tl" x="858" y="105">P(done) ≥ 0.5</text><text class="tl" x="858" y="120">or ends in . ? ! (p ≥ 0.1)</text>
+        <path class="tr" d="M650,125 C700,170 710,175 750,175" marker-end="url(#arr2)"/><text class="tl" x="640" y="200">1.2 s silence: safety net</text>
+      </svg>
+    </div>
+  </section>
+
+  <section>
+    <div class="eyebrow">interruption · voice_pipeline/agent.py · _detect_interruption</div>
+    <h2>What happens when you talk over the agent</h2>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>You say / do</th><th>Signal</th><th>Decision</th><th>Action</th></tr></thead>
+        <tbody>
+          <tr><td>"Wait, stop" / "No, I meant…"</td><td class="num">p(floor) ≥ 0.7 for 60 ms, overlap ≥ 150 ms</td><td><span class="pill stop">interrupt</span></td><td>Pause speaker, start your turn. Measured: 156–172 ms after you start.</td></tr>
+          <tr><td>Keep talking, model unsure</td><td class="num">overlap ≥ 1.2 s</td><td><span class="pill stop">backstop</span></td><td>Same as above</td></tr>
+          <tr><td>"Mm-hmm" / "yeah" / "right"</td><td class="num">p(backchannel) wins, speech ends</td><td><span class="pill keep">backchannel</span></td><td>Agent keeps talking</td></tr>
+          <tr><td>Cough, door slam</td><td class="num">paused, transcript empty or filler</td><td><span class="pill resume">false interruption</span></td><td>Resume from where it paused</td></tr>
+          <tr><td>Real words after the pause</td><td class="num">transcript has content</td><td><span class="pill stop">confirmed</span></td><td>Cancel LLM + TTS, clear queue, history keeps only what you heard + "[interrupted by user]"</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <div class="eyebrow">concurrency</div>
+    <h2>Who runs what: the five threads</h2>
+    <div class="grid">
+      <div class="card t-audio"><span class="who">sounddevice · input callback</span><h3>Mic capture</h3><ul><li>16 kHz mono float32</li><li>512 samples = 32 ms per chunk</li><li>Pushes (audio, timestamp) into a queue</li></ul></div>
+      <div class="card t-main"><span class="who">main thread · agent.run()</span><h3>The loop</h3><ul><li>Silero VAD on every chunk</li><li>Backchannel model on every 40 ms</li><li>Turn state machine + Smart Turn</li><li>Interruption decisions</li></ul></div>
+      <div class="card t-stt"><span class="who">worker thread · speech.py</span><h3>Moonshine STT</h3><ul><li>Gets audio while you talk</li><li>Keeps a live partial transcript</li><li>Never blocks the mic loop</li></ul></div>
+      <div class="card t-resp"><span class="who">one per reply · _generate()</span><h3>Response</h3><ul><li>Streams Groq tokens</li><li>Splits into sentences</li><li>Kokoro synthesizes, enqueues</li><li>Stops when <code>cancel</code> is set</li></ul></div>
+      <div class="card t-audio"><span class="who">sounddevice · output callback</span><h3>Speaker</h3><ul><li>24 kHz, 20 ms blocks</li><li>Pause / resume / clear in &lt; 20 ms</li><li>Records when each sentence starts (what you heard)</li><li>Updates bot_state for the interruption model</li></ul></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="eyebrow">data formats</div>
+    <h2>What travels between the boxes</h2>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>Hop</th><th>Format</th><th>Size / rate</th></tr></thead>
+        <tbody>
+          <tr><td>Mic → loop</td><td>float32 PCM, mono</td><td class="num">16 000 Hz · 512 samples · 32 ms</td></tr>
+          <tr><td>Loop → Silero VAD</td><td>chunk + 64-sample context + LSTM state</td><td class="num">→ P(speech) 0–1</td></tr>
+          <tr><td>Loop → backchannel</td><td>640 samples + bot_state [1,2,8] + 7 caches</td><td class="num">40 ms in → 2 × 20 ms frames out</td></tr>
+          <tr><td>Turn audio → Smart Turn</td><td>last 8 s → Whisper log-mel 80 × 800</td><td class="num">→ P(done) 0–1</td></tr>
+          <tr><td>STT → LLM</td><td>text (repetition loops removed)</td><td class="num">1 user message + last 20 turns</td></tr>
+          <tr><td>LLM → splitter</td><td>streamed text tokens</td><td class="num">first chunk ≤ 60 chars</td></tr>
+          <tr><td>Kokoro → speaker</td><td>float32 PCM per sentence</td><td class="num">24 000 Hz</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <div class="eyebrow">for the interview</div>
+    <h2>Questions you should be able to answer</h2>
+    <div>
+      <details><summary>Why not just wait for silence to end the turn?</summary><p>People pause mid-sentence. A silence-only system needs about 700 ms or more to avoid cutting you off, which every user feels. Smart Turn listens to the audio (intonation, a trailing "uh") and lets us reply after 250 ms when you're clearly done, and wait longer when you're not.</p></details>
+      <details><summary>How do you tell "mm-hmm" from a real interruption?</summary><p>An audio classifier (Pipecat backchannel detector, about 1M params) runs every 40 ms while the agent talks. It also gets bot_state: is the agent speaking, and for how long. It outputs p(backchannel) vs p(floor-take) about 150–300 ms after you start, before any transcript exists. A 1.2 s backstop and a transcript check catch what it misses.</p></details>
+      <details><summary>What if the interruption was just a cough?</summary><p>We pause instead of clearing. If the transcript comes back empty or is only filler within the timeout, it's a false interruption and the agent resumes. Only real words cancel the reply.</p></details>
+      <details><summary>How does the LLM know what the user actually heard?</summary><p>The speaker records when each sentence segment starts playing. On interruption, history keeps only segments that started, plus "[interrupted by user]", never the full generated text.</p></details>
+      <details><summary>Where does latency come from, and how do you cut it?</summary><p>On this CPU: TTS (about 0.7–1.2 s) is the biggest piece, then the LLM time to first token (about 0.45 s), end-of-turn (0.25 s) and STT finalisation (0.15–0.3 s). Levers: stream STT during speech, pipeline LLM → TTS by sentence, cut the first TTS chunk at a comma, warm models at start, and next a streaming TTS such as Kyutai Pocket TTS.</p></details>
+      <details><summary>Why no echo cancellation, and what breaks without it?</summary><p>The agent's own voice from laptop speakers reaches the mic and looks like you interrupting. Browsers and WebRTC (and LiveKit) do acoustic echo cancellation for you. Here you use headphones or --no-barge-in. Adding AEC (for example WebRTC's audio processing module) is the next production step.</p></details>
+      <details><summary>What would change in production with LiveKit?</summary><p>LiveKit provides WebRTC transport, echo cancellation, scaling and phone calls, plus cloud-hosted turn and interruption models. Our pipeline maps one to one onto its STT → LLM → TTS nodes, so the concepts carry over.</p></details>
+    </div>
+  </section>
+</div>
+
+<script>
+(() => {
+  const NODES = [
+    { id: "mic", x: 30, y: 70, w: 120, cat: "audio", t: "Microphone", s: "16 kHz · 32 ms",
+      title: "Microphone input", text: "Your voice is captured as 16 kHz mono float32 audio and cut into 512-sample (32 ms) chunks. The sounddevice callback timestamps each chunk and pushes it onto a queue, so no audio is ever dropped even if the loop is briefly busy.",
+      dl: [["File", "voice_pipeline/audio.py · Microphone"], ["Thread", "audio input callback"], ["Why 512", "exactly one Silero VAD frame"]] },
+    { id: "router", x: 190, y: 70, w: 130, cat: "ctrl", t: "Mic loop", s: "main thread",
+      title: "The main loop", text: "One loop reads every chunk and sends it two ways: to Silero VAD (is anyone speaking?) and to the backchannel model (is it an interruption?). Then it updates the turn state machine. Everything else hangs off this loop.",
+      dl: [["File", "voice_pipeline/agent.py · _on_chunk()"], ["Cadence", "every 32 ms"], ["Pre-roll", "keeps last 0.5 s so word starts aren't cut"]] },
+    { id: "vad", x: 360, y: 70, w: 130, cat: "local", t: "Silero VAD", s: "P(speech) · 0.25 ms",
+      title: "Silero VAD v5", text: "A tiny LSTM that outputs the probability that a 32 ms chunk contains speech. Hysteresis: speech starts above 0.5 and continues while above 0.35, so soft syllables don't split a sentence.",
+      dl: [["License", "MIT"], ["Size", "2 MB ONNX"], ["Measured", "0.25 ms per chunk, 0% false triggers on silence"], ["File", "voice_pipeline/detectors.py · SileroVAD"]] },
+    { id: "turnsm", x: 530, y: 70, w: 150, cat: "ctrl", t: "Turn state machine", s: "idle · speaking · silence",
+      title: "User-turn state machine", text: "Idle → speaking after 100 ms of voice. Every chunk of your turn is streamed to STT. When silence starts, it asks Smart Turn at 0.25, 0.5 and 0.8 s whether you're done, and ends the turn regardless at 1.2 s.",
+      dl: [["File", "voice_pipeline/agent.py · _track_user_turn()"], ["Fallback", "1.2 s silence"], ["Merge", "if you keep talking before the agent speaks, both parts become one message"]] },
+    { id: "smart", x: 720, y: 70, w: 140, cat: "local", t: "Smart Turn v3.2", s: "P(done) · ~90 ms",
+      title: "Smart Turn v3.2 (end of turn)", text: "A Whisper-Tiny audio encoder with a classifier head. It hears the last 8 s of your turn (words and intonation) and returns P(turn complete). Combined with the live transcript's punctuation for extra evidence.",
+      dl: [["License", "BSD-2 (code + weights)"], ["Size", "8.7 MB int8 ONNX"], ["Accuracy", "92.6% on 31,527 samples, 23 languages"], ["File", "voice_pipeline/detectors.py · SmartTurn"]] },
+    { id: "stt", x: 530, y: 190, w: 150, cat: "local", t: "Moonshine STT", s: "streaming · worker",
+      title: "Moonshine Medium Streaming (STT)", text: "Transcribes while you're still talking, on its own thread. When the turn ends only the last fraction needs decoding (about 150–300 ms). Decoder repetition loops are stripped before the text moves on.",
+      dl: [["License", "MIT"], ["Size", "245 M params · 259 MB"], ["WER", "6.65% (Open ASR avg)"], ["File", "voice_pipeline/speech.py · StreamingSTT"]] },
+    { id: "llm", x: 900, y: 190, w: 150, cat: "cloud", t: "Groq LLM", s: "gpt-oss-120b",
+      title: "Groq LLM (the only cloud hop)", text: "Your text plus the last 20 messages go to Groq over HTTPS. Tokens stream back. Reasoning is set to low and hidden. A cancel flag closes the stream the moment you interrupt.",
+      dl: [["Model", "openai/gpt-oss-120b"], ["Measured TTFT", "360–560 ms"], ["Cost", "Groq free tier"], ["File", "voice_pipeline/llm.py"]] },
+    { id: "sentences", x: 900, y: 330, w: 150, cat: "ctrl", t: "Sentence splitter", s: "first cut at comma",
+      title: "Sentence splitter", text: "Groups streamed tokens into speakable chunks so TTS can start before the LLM finishes. The first chunk may end at a comma or dash (max 60 characters), because a shorter first chunk means faster first audio.",
+      dl: [["File", "voice_pipeline/llm.py · speakable_chunks()"], ["Also", "strips markdown before speaking"]] },
+    { id: "tts", x: 720, y: 330, w: 140, cat: "local", t: "Kokoro TTS", s: "24 kHz · int8",
+      title: "Kokoro-82M (TTS)", text: "Turns each chunk into 24 kHz speech. While sentence one plays, sentence two is already being synthesized. On this CPU it needs about 0.45 s of compute per second of audio, which makes it the biggest latency item.",
+      dl: [["License", "Apache-2.0 (weights) · MIT (kokoro-onnx)"], ["Size", "92 MB int8 + 28 MB voices"], ["Voice", "af_heart (54 available)"], ["File", "voice_pipeline/speech.py · KokoroTTS"]] },
+    { id: "speakerq", x: 530, y: 330, w: 150, cat: "ctrl", t: "Speaker queue", s: "pause · resume · clear",
+      title: "Interruptible speaker", text: "A queue of sentence segments played by the audio callback in 20 ms blocks. It can pause, resume or clear instantly. It records when each segment starts (so history knows what you heard) and computes bot_state for the interruption model.",
+      dl: [["File", "voice_pipeline/audio.py · Speaker"], ["Thread", "audio output callback"], ["Reaction", "< 20 ms"]] },
+    { id: "out", x: 30, y: 330, w: 120, cat: "audio", t: "Headphones", s: "24 kHz out",
+      title: "Headphones", text: "The agent's voice reaches you here. Use headphones: without echo cancellation, laptop speakers leak into the mic and the agent hears itself as an interruption.",
+      dl: [["Device", "Realtek headphones (default)"], ["No headphones?", "run with --no-barge-in"]] },
+    { id: "bc", x: 190, y: 470, w: 130, cat: "local", t: "Backchannel model", s: "every 40 ms",
+      title: "Pipecat backchannel detector", text: "A streaming audio model (conv encoder → GRU) that, while the agent talks, outputs p(backchannel: \"mm-hmm\", keep going) vs p(floor-take: \"wait, no\", stop). It decides about 150–300 ms in, before any transcript.",
+      dl: [["License", "BSD-2"], ["Size", "~1 M params · 3.9 MB ONNX"], ["Card results", "82.9% of interrupts caught < 700 ms"], ["File", "voice_pipeline/detectors.py · BackchannelDetector"]] },
+    { id: "decision", x: 360, y: 470, w: 130, cat: "alert", t: "Interrupt logic", s: "floor vs mm-hmm",
+      title: "Interruption decision", text: "Interrupts when p(floor) ≥ 0.7 for 60 ms with at least 150 ms of overlapping speech, or after 1.2 s of overlap. It first pauses the speaker. Real words then cancel the reply; nothing or filler resumes it.",
+      dl: [["File", "voice_pipeline/agent.py · _detect_interruption()"], ["Measured", "156–172 ms to stop"], ["False interruption", "resume within 2 s"]] },
+    { id: "history", x: 900, y: 470, w: 150, cat: "ctrl", t: "Chat history", s: "only what was heard",
+      title: "Conversation history", text: "Stores user messages and only the agent sentences that actually started playing. An interrupted reply is saved as the heard part plus \"[interrupted by user]\", so the LLM's next answer matches what you really heard.",
+      dl: [["File", "voice_pipeline/agent.py · _commit_interrupted()"], ["Window", "last 20 messages"]] },
+    { id: "metrics", x: 720, y: 560, w: 140, cat: "ctrl", t: "Metrics", s: "per-turn latency",
+      title: "Latency metrics", text: "Every stage stamps time.monotonic(). Each turn logs end-of-turn, STT, LLM TTFT, TTS TTFB and end-to-end. Ctrl+C prints p50/p95 plus interruption counts and detection delay.",
+      dl: [["File", "voice_pipeline/metrics.py"], ["E2E", "you stop talking → agent audio starts"]] },
+  ];
+
+  const EDGES = [
+    { id: "e-mic", d: "M150,95 H186", lx: 168, ly: 88, l: "" },
+    { id: "e-vad", d: "M320,95 H356", lx: 0, ly: 0, l: "" },
+    { id: "e-turn", d: "M490,95 H526", lx: 0, ly: 0, l: "" },
+    { id: "e-smart", d: "M680,95 H716", lx: 698, ly: 86, l: "" },
+    { id: "e-stream", d: "M605,120 V186", lx: 612, ly: 158, l: "audio while you talk", a: "start" },
+    { id: "e-finish", d: "M790,120 V203 H684", lx: 798, ly: 165, l: "done → finish", a: "start" },
+    { id: "e-text", d: "M680,228 H896", lx: 788, ly: 222, l: "final text" },
+    { id: "e-tokens", d: "M975,240 V326", lx: 983, ly: 290, l: "tokens", a: "start" },
+    { id: "e-sent", d: "M900,355 H864", lx: 0, ly: 0, l: "" },
+    { id: "e-pcm", d: "M720,355 H684", lx: 0, ly: 0, l: "" },
+    { id: "e-out", d: "M530,355 H154", lx: 340, ly: 348, l: "24 kHz audio" },
+    { id: "e-bcin", d: "M255,120 V466", lx: 262, ly: 280, l: "40 ms chunks", a: "start", dash: true },
+    { id: "e-botstate", d: "M580,380 V440 H300 V466", lx: 440, ly: 434, l: "bot_state", dash: true },
+    { id: "e-bcdec", d: "M320,495 H356", lx: 0, ly: 0, l: "" },
+    { id: "e-vaddec", d: "M425,120 V466", lx: 432, ly: 250, l: "overlap timer", a: "start", dash: true },
+    { id: "e-pause", d: "M490,488 H640 V384", lx: 560, ly: 482, l: "pause / resume / clear" },
+    { id: "e-cancel", d: "M425,520 V545 H880 V206 H896", lx: 640, ly: 539, l: "cancel reply" },
+    { id: "e-heard", d: "M680,345 H700 V490 H896", lx: 800, ly: 484, l: "what was heard" },
+    { id: "e-context", d: "M1050,495 H1075 V222 H1054", lx: 1068, ly: 380, l: "context", a: "end" },
+  ];
+
+  const SCENES = {
+    turn: [
+      { n: ["mic", "router"], e: ["e-mic"], title: "1 · You start talking", text: "The mic captures 32 ms chunks at 16 kHz and the main loop reads each one in order." },
+      { n: ["router", "vad", "turnsm"], e: ["e-vad", "e-turn"], title: "2 · VAD hears speech", text: "Silero VAD scores each chunk. After 100 ms above 0.5 the turn starts, including 0.5 s of pre-roll so your first word isn't clipped. The console prints \"... hearing you\"." },
+      { n: ["turnsm", "stt"], e: ["e-stream"], title: "3 · Transcribing while you talk", text: "Every chunk of your turn streams to Moonshine on its worker thread. By the time you stop, most of the sentence is already transcribed." },
+      { n: ["turnsm", "smart"], e: ["e-smart"], title: "4 · You stop: are you done?", text: "VAD drops below 0.35. At 0.25 s of silence Smart Turn scores the last 8 s of audio. P(done) ≥ 0.5 ends the turn; otherwise it re-checks at 0.5 and 0.8 s, also trusting punctuation, with a 1.2 s safety net." },
+      { n: ["smart", "stt", "llm"], e: ["e-finish", "e-text"], title: "5 · Final transcript", text: "Moonshine decodes the last bit (about 150–300 ms), repetition loops are removed, and the text goes to Groq with the conversation history." },
+      { n: ["llm", "history", "sentences"], e: ["e-context", "e-tokens"], title: "6 · LLM streams the reply", text: "gpt-oss-120b on Groq returns its first token in about 0.4–0.5 s. Tokens stream into the sentence splitter, which cuts the first chunk early at a comma or dash." },
+      { n: ["sentences", "tts", "speakerq"], e: ["e-sent", "e-pcm"], title: "7 · Kokoro speaks each chunk", text: "Each chunk becomes 24 kHz audio and joins the speaker queue. While chunk one plays, chunk two is synthesized. That pipelining hides most of the TTS time after the first chunk." },
+      { n: ["speakerq", "out", "metrics", "history"], e: ["e-out", "e-heard"], title: "8 · You hear the answer", text: "The speaker plays the queue in 20 ms blocks and stamps when each sentence starts. That timestamp ends the E2E measurement and tells history what you heard." },
+    ],
+    int: [
+      { n: ["speakerq", "out", "bc"], e: ["e-out", "e-botstate"], title: "1 · Agent is talking", text: "Every 20 ms the speaker updates bot_state: speaking or not, seconds since it started, since its last pause, since it stopped. The backchannel model needs this context." },
+      { n: ["mic", "router", "bc", "vad", "decision"], e: ["e-mic", "e-bcin", "e-vaddec", "e-bcdec"], title: "2 · You talk over it", text: "Your audio goes to the backchannel model every 40 ms, and VAD starts an overlap timer." },
+      { n: ["bc", "decision"], e: ["e-bcdec"], title: "3 · Backchannel or interruption?", text: "\"Mm-hmm\" or \"yeah\" means p(backchannel) wins and the agent keeps talking. \"Wait, stop\" means p(floor) ≥ 0.7 for 60 ms with ≥ 150 ms overlap: interrupt. Measured: 156–172 ms after you started." },
+      { n: ["decision", "speakerq", "turnsm", "stt"], e: ["e-pause", "e-stream"], title: "4 · Pause, don't kill", text: "The speaker pauses instantly, with the rest of the reply still queued. Your turn starts with the pre-roll audio and STT begins transcribing." },
+      { n: ["decision", "llm", "history", "speakerq"], e: ["e-cancel", "e-heard"], title: "5a · Real words: cancel", text: "If your transcript has real content, the LLM stream and TTS are cancelled and the queue is cleared. History keeps only the sentences you heard plus \"[interrupted by user]\". Then your new question is answered." },
+      { n: ["speakerq", "out"], e: ["e-out"], title: "5b · Cough or \"yeah\": resume", text: "If the transcript is empty or just filler, it was a false interruption. The speaker resumes exactly where it paused, and nothing is lost." },
+    ],
+  };
+
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.getElementById("dia");
+  const gE = document.getElementById("edges");
+  const gN = document.getElementById("nodes");
+  const el = (tag, attrs, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); parent && parent.appendChild(e); return e; };
+
+  const edgeEls = {}, labelEls = {}, nodeEls = {};
+  for (const e of EDGES) {
+    edgeEls[e.id] = el("path", { d: e.d, class: "edge" + (e.dash ? " dash" : ""), "marker-end": "url(#arrow)" }, gE);
+    if (e.l) {
+      const t = el("text", { x: e.lx, y: e.ly, class: "elabel", "text-anchor": e.a || "middle" }, gE);
+      t.textContent = e.l; labelEls[e.id] = t;
+    }
+  }
+  for (const n of NODES) {
+    const g = el("g", { class: "node " + n.cat, tabindex: "0", role: "button", "aria-label": n.t }, gN);
+    el("rect", { x: n.x, y: n.y, width: n.w, height: 50, rx: 8 }, g);
+    const t = el("text", { x: n.x + 12, y: n.y + 22, class: "t" }, g); t.textContent = n.t;
+    const s = el("text", { x: n.x + 12, y: n.y + 39, class: "s" }, g); s.textContent = n.s;
+    g.addEventListener("click", () => showNode(n.id));
+    g.addEventListener("keydown", ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); showNode(n.id); } });
+    nodeEls[n.id] = g;
+  }
+
+  const P = { kind: document.getElementById("p-kind"), title: document.getElementById("p-title"), text: document.getElementById("p-text"), dl: document.getElementById("p-dl") };
+  const KIND = { audio: ["audio device", "--audio"], local: ["model on your PC", "--local"], cloud: ["cloud", "--cloud"], ctrl: ["your code", "--ctrl"], alert: ["interruption", "--alert"] };
+  const nav = document.getElementById("stepnav"), count = document.getElementById("count");
+  const btns = { turn: document.getElementById("btn-turn"), int: document.getElementById("btn-int"), all: document.getElementById("btn-all") };
+  let scene = null, step = 0;
+
+  function setPanel(kind, color, title, text, dl) {
+    P.kind.textContent = kind; P.kind.style.color = `var(${color})`;
+    P.title.textContent = title; P.text.textContent = text;
+    P.dl.replaceChildren();
+    for (const [k, v] of dl || []) {
+      const dt = document.createElement("dt"); dt.textContent = k;
+      const dd = document.createElement("dd"); dd.textContent = v;
+      P.dl.append(dt, dd);
+    }
+  }
+  function clearLit() {
+    svg.classList.remove("focus");
+    for (const x of [...Object.values(edgeEls), ...Object.values(labelEls), ...Object.values(nodeEls)]) x.classList.remove("lit", "sel");
+  }
+  function light(nodes, edges) {
+    clearLit(); svg.classList.add("focus");
+    nodes.forEach(id => nodeEls[id].classList.add("lit"));
+    edges.forEach(id => { edgeEls[id].classList.add("lit"); labelEls[id] && labelEls[id].classList.add("lit"); });
+  }
+  function press(which) { for (const k in btns) btns[k].setAttribute("aria-pressed", String(k === which)); }
+
+  function showNode(id) {
+    const n = NODES.find(x => x.id === id);
+    scene = null; nav.hidden = true; press(null);
+    const touching = EDGES.filter(e => {
+      const [sx, sy] = e.d.slice(1).split(/[ HV]/)[0].split(",").map(Number);
+      return inside(n, sx, sy) || endsIn(n, e.d);
+    }).map(e => e.id);
+    light([id], touching);
+    nodeEls[id].classList.add("sel");
+    const [kind, color] = KIND[n.cat];
+    setPanel(kind, color, n.title, n.text, n.dl);
+  }
+  function inside(n, x, y) { return x >= n.x - 6 && x <= n.x + n.w + 6 && y >= n.y - 6 && y <= n.y + 56; }
+  function endsIn(n, d) {
+    let x = 0, y = 0;
+    for (const m of d.matchAll(/([MHV])([\d.,]+)/g)) {
+      if (m[1] === "M") { [x, y] = m[2].split(",").map(Number); }
+      else if (m[1] === "H") x = Number(m[2]); else y = Number(m[2]);
+    }
+    return inside(n, x, y);
+  }
+
+  function showStep() {
+    const s = SCENES[scene][step];
+    light(s.n, s.e);
+    setPanel(scene === "turn" ? "normal turn" : "interruption", scene === "turn" ? "--audio" : "--alert", s.title, s.text, []);
+    count.textContent = `${step + 1} / ${SCENES[scene].length}`;
+    document.getElementById("prev").disabled = step === 0;
+    document.getElementById("next").disabled = step === SCENES[scene].length - 1;
+  }
+  function startScene(name) { scene = name; step = 0; nav.hidden = false; press(name); showStep(); }
+  btns.turn.addEventListener("click", () => startScene("turn"));
+  btns.int.addEventListener("click", () => startScene("int"));
+  btns.all.addEventListener("click", () => {
+    scene = null; nav.hidden = true; press("all"); clearLit();
+    setPanel("overview", "--ctrl", "One loop, four threads, six models",
+      "Every 32 ms the microphone hands one chunk of audio to the main loop. Silero VAD and the backchannel model look at every chunk. When you finish a sentence, Moonshine's transcript goes to Groq, the reply is split into sentences, Kokoro voices each one, and the speaker queue plays them, ready to pause the instant you interrupt.",
+      [["Runs locally", "VAD, Smart Turn, backchannel, STT, TTS"], ["Cloud", "LLM only (Groq API)"], ["Best E2E so far", "1797 ms (your log, 18:05:34)"]]);
+  });
+  document.getElementById("prev").addEventListener("click", () => { if (step > 0) { step--; showStep(); } });
+  document.getElementById("next").addEventListener("click", () => { if (step < SCENES[scene].length - 1) { step++; showStep(); } });
+
+  // ---------- latency bars (to scale) ----------
+  const ROWS = [
+    { label: "Best turn", segs: [["end of turn", 265, "s-eot"], ["STT", 266, "s-stt"], ["LLM TTFT", 500, "s-llm"], ["TTS first audio", 734, "s-tts"], ["queue", 32, "s-q"]], total: 1797 },
+    { label: "Slow turn (before fix)", segs: [["end of turn", 1609, "s-eot"], ["STT", 0, "s-stt"], ["LLM TTFT", 422, "s-llm"], ["TTS first audio", 2203, "s-tts"], ["queue", 32, "s-q"]], total: 4266 },
+  ];
+  const lat = document.getElementById("lat");
+  const X0 = 170, W = 760, MAX = 4500, sx = v => X0 + (v / MAX) * W;
+  for (let v = 0; v <= MAX; v += 500) {
+    el("line", { x1: sx(v), x2: sx(v), y1: 20, y2: 160, class: "grid-line" }, lat);
+    const t = el("text", { x: sx(v), y: 178, class: "axis", "text-anchor": "middle" }, lat); t.textContent = v === 0 ? "0" : `${v} ms`;
+  }
+  ROWS.forEach((r, i) => {
+    const y = 32 + i * 66;
+    const lab = el("text", { x: 0, y: y + 22, class: "row-label" }, lat); lab.textContent = r.label;
+    let acc = 0;
+    for (const [name, ms, cls] of r.segs) {
+      if (!ms) continue;
+      const rect = el("rect", { x: sx(acc), y, width: Math.max(1, sx(acc + ms) - sx(acc)), height: 34, class: cls }, lat);
+      const tt = el("title", {}, rect); tt.textContent = `${name}: ${ms} ms`;
+      if (sx(acc + ms) - sx(acc) > 62) {
+        const t = el("text", { x: sx(acc) + 6, y: y + 21, class: "seg-label" }, lat); t.textContent = `${name} ${ms}`;
+      }
+      acc += ms;
+    }
+    const tot = el("text", { x: sx(acc) + 8, y: y + 22, class: "total" }, lat); tot.textContent = `${r.total} ms`;
+  });
+})();
+</script>
